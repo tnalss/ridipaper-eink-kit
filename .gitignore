@@ -1,0 +1,27 @@
+# Build & distribution outputs
+build/
+dist/
+apps/*/build/
+*.apk
+*.ap_
+*.idsig
+*.dex
+*.class
+
+# Keystores & credentials
+*.keystore
+*.jks
+*.pk8
+*.pem
+*.cfg
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
