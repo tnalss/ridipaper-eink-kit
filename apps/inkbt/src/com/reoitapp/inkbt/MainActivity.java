@@ -72,6 +72,7 @@ public class MainActivity extends Activity {
     private TextView statusView;
     private Button toggleBtn;
     private Button scanBtn;
+    private Button bleScanBtn;
     private Button refreshBtn;
     private Button closeBtn;
     private LinearLayout listContainer;
@@ -181,7 +182,7 @@ public class MainActivity extends Activity {
                         handler.postDelayed(new Runnable() {
                             @Override
                             public void run() {
-                                if (!isFinishing() && adapter != null && adapter.isEnabled()) {
+                                if (!isFinishing() && safeIsEnabled()) {
                                     startScanFlow();
                                 }
                             }
@@ -201,13 +202,9 @@ public class MainActivity extends Activity {
                 updateHeaderAndButtons();
             } else if (BluetoothAdapter.ACTION_DISCOVERY_FINISHED.equals(action)) {
                 isClassicScanning = false;
-                if (userRequestedScan && !isFinishing() && adapter != null && adapter.isEnabled()) {
-                    startLeScanStep();
-                } else {
-                    userRequestedScan = false;
-                    updateHeaderAndButtons();
-                    renderLists();
-                }
+                userRequestedScan = false;
+                updateHeaderAndButtons();
+                renderLists();
             } else if (BluetoothDevice.ACTION_FOUND.equals(action)) {
                 BluetoothDevice device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
                 if (device != null && device.getBondState() != BluetoothDevice.BOND_BONDED) {
@@ -226,7 +223,7 @@ public class MainActivity extends Activity {
                         handler.postDelayed(new Runnable() {
                             @Override
                             public void run() {
-                                if (!isFinishing() && adapter != null && adapter.isEnabled()) {
+                                if (!isFinishing() && safeIsEnabled()) {
                                     if (!isAnyProfileConnectedOrConnecting(device)) {
                                         connectDevice(device);
                                     }
@@ -419,7 +416,23 @@ public class MainActivity extends Activity {
         // 4. 하단 보조 바
         root.addView(makeDivider(1, COLOR_MUTED, dp(6), dp(8)));
 
-        Button sysBtn = makeActionButton("기본 블루투스 설정 열기", LinearLayout.LayoutParams.MATCH_PARENT, dp(38), 13);
+        LinearLayout bottomBar = new LinearLayout(this);
+        bottomBar.setOrientation(LinearLayout.HORIZONTAL);
+
+        bleScanBtn = makeActionButton("BLE 스캔", 0, dp(38), 13);
+        LinearLayout.LayoutParams bleLp = new LinearLayout.LayoutParams(0, dp(38), 1.0f);
+        bleLp.rightMargin = dp(8);
+        bleScanBtn.setLayoutParams(bleLp);
+        bleScanBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                onBleScanClick();
+            }
+        });
+        bottomBar.addView(bleScanBtn);
+
+        Button sysBtn = makeActionButton("기본 블루투스 설정", 0, dp(38), 13);
+        sysBtn.setLayoutParams(new LinearLayout.LayoutParams(0, dp(38), 1.4f));
         sysBtn.setTextColor(COLOR_SUB);
         sysBtn.setBackground(makeBox(COLOR_BG, COLOR_MUTED, 1, 6));
         sysBtn.setOnClickListener(new View.OnClickListener() {
@@ -428,7 +441,8 @@ public class MainActivity extends Activity {
                 openSystemBluetoothSettings();
             }
         });
-        root.addView(sysBtn);
+        bottomBar.addView(sysBtn);
+        root.addView(bottomBar);
 
         setContentView(root);
     }
@@ -508,20 +522,28 @@ public class MainActivity extends Activity {
         if (adapter == null) {
             return;
         }
-        int state = adapter.getState();
+        int state = safeGetAdapterState();
         if (state == BluetoothAdapter.STATE_TURNING_ON || state == BluetoothAdapter.STATE_TURNING_OFF) {
             return;
         }
         if (state == BluetoothAdapter.STATE_ON) {
             autoScanPendingOnEnable = false;
             stopAllScans(false);
-            boolean ok = adapter.disable();
+            boolean ok = false;
+            try {
+                ok = adapter.disable();
+            } catch (Exception ignored) {
+            }
             if (!ok) {
                 showToast("블루투스를 끌 수 없습니다.");
             }
         } else {
             autoScanPendingOnEnable = true;
-            boolean ok = adapter.enable();
+            boolean ok = false;
+            try {
+                ok = adapter.enable();
+            } catch (Exception ignored) {
+            }
             if (!ok) {
                 autoScanPendingOnEnable = false;
                 showToast("블루투스를 켤 수 없습니다.");
@@ -534,7 +556,7 @@ public class MainActivity extends Activity {
         if (adapter == null) {
             return;
         }
-        if (!adapter.isEnabled()) {
+        if (!safeIsEnabled()) {
             showToast("먼저 블루투스를 켜주세요.");
             return;
         }
@@ -545,8 +567,25 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void onBleScanClick() {
+        if (adapter == null) {
+            return;
+        }
+        if (!safeIsEnabled()) {
+            showToast("먼저 블루투스를 켜주세요.");
+            return;
+        }
+        if (isLeScanning) {
+            stopAllScans(true);
+            return;
+        }
+        stopAllScans(false);
+        discoveredMap.clear();
+        startLeScanStep();
+    }
+
     private void startScanFlow() {
-        if (adapter == null || !adapter.isEnabled()) {
+        if (adapter == null || !safeIsEnabled()) {
             return;
         }
         stopAllScans(false);
@@ -563,14 +602,15 @@ public class MainActivity extends Activity {
             updateHeaderAndButtons();
             renderLists();
         } else {
-            // 클래식 검색 시작 실패 시 바로 BLE 스캔 시도
-            startLeScanStep();
+            userRequestedScan = false;
+            updateHeaderAndButtons();
+            showToast("기기 스캔을 시작할 수 없습니다.");
         }
     }
 
     @SuppressWarnings("deprecation")
     private void startLeScanStep() {
-        if (adapter == null || !adapter.isEnabled()) {
+        if (adapter == null || !safeIsEnabled()) {
             userRequestedScan = false;
             updateHeaderAndButtons();
             return;
@@ -661,19 +701,23 @@ public class MainActivity extends Activity {
         if (adapter == null) {
             return;
         }
-        int state = adapter.getState();
+        int state = safeGetAdapterState();
         if (state == BluetoothAdapter.STATE_TURNING_ON) {
             statusView.setText("켜는 중...");
             toggleBtn.setText("켜는 중");
             styleButton(toggleBtn, false, false);
             scanBtn.setText("기기 스캔");
             styleButton(scanBtn, false, false);
+            bleScanBtn.setText("BLE 스캔");
+            styleButton(bleScanBtn, false, false);
         } else if (state == BluetoothAdapter.STATE_TURNING_OFF) {
             statusView.setText("끄는 중...");
             toggleBtn.setText("끄는 중");
             styleButton(toggleBtn, true, false);
             scanBtn.setText("기기 스캔");
             styleButton(scanBtn, false, false);
+            bleScanBtn.setText("BLE 스캔");
+            styleButton(bleScanBtn, false, false);
         } else if (state == BluetoothAdapter.STATE_ON) {
             if (isClassicScanning) {
                 statusView.setText("주변 기기 스캔 중...");
@@ -687,12 +731,16 @@ public class MainActivity extends Activity {
             boolean scanning = userRequestedScan || isClassicScanning || isLeScanning;
             scanBtn.setText(scanning ? "스캔 중지" : "기기 스캔");
             styleButton(scanBtn, scanning, true);
+            bleScanBtn.setText(isLeScanning ? "BLE 중지" : "BLE 스캔");
+            styleButton(bleScanBtn, isLeScanning, true);
         } else {
             statusView.setText("꺼짐");
             toggleBtn.setText("켜기");
             styleButton(toggleBtn, false, true);
             scanBtn.setText("기기 스캔");
             styleButton(scanBtn, false, false);
+            bleScanBtn.setText("BLE 스캔");
+            styleButton(bleScanBtn, false, false);
         }
     }
 
@@ -707,7 +755,7 @@ public class MainActivity extends Activity {
             return;
         }
 
-        boolean enabled = adapter.isEnabled();
+        boolean enabled = safeIsEnabled();
 
         // 1. 등록된 기기 섹션
         List<BluetoothDevice> bondedList = new ArrayList<BluetoothDevice>();
@@ -963,9 +1011,16 @@ public class MainActivity extends Activity {
         return card;
     }
 
-    private void pairDevice(BluetoothDevice device) {
+    private void pairDevice(final BluetoothDevice device) {
         if (device == null) {
             return;
+        }
+        boolean wasScanning = userRequestedScan || isClassicScanning || isLeScanning;
+        if (!wasScanning && adapter != null) {
+            try {
+                wasScanning = adapter.isDiscovering();
+            } catch (Exception ignored) {
+            }
         }
         stopAllScans(false);
         updateHeaderAndButtons();
@@ -973,18 +1028,30 @@ public class MainActivity extends Activity {
             connectDevice(device);
             return;
         }
-        try {
-            boolean ok = device.createBond();
-            if (ok) {
-                showToast(safeDeviceName(device) + " 페어링을 시작합니다.");
-            } else {
-                showToast("페어링을 시작할 수 없습니다.");
-            }
-        } catch (Exception e) {
-            Log.e(TAG, "createBond error", e);
-            showToast("페어링 오류: " + e.getMessage());
+        long delayMs = wasScanning ? 400L : 0L;
+        if (wasScanning) {
+            showToast("스캔 정리 후 페어링을 시작합니다...");
         }
-        renderLists();
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing() || !safeIsEnabled()) {
+                    return;
+                }
+                try {
+                    boolean ok = device.createBond();
+                    if (ok) {
+                        showToast(safeDeviceName(device) + " 페어링을 시작합니다.");
+                    } else {
+                        showToast("페어링을 시작할 수 없습니다.");
+                    }
+                } catch (Exception e) {
+                    Log.e(TAG, "createBond error", e);
+                    showToast("페어링 오류: " + e.getMessage());
+                }
+                renderLists();
+            }
+        }, delayMs);
     }
 
     private void confirmRemoveBond(final BluetoothDevice device) {
@@ -1026,7 +1093,7 @@ public class MainActivity extends Activity {
     }
 
     private void connectDevice(BluetoothDevice device) {
-        if (device == null || adapter == null || !adapter.isEnabled()) {
+        if (device == null || adapter == null || !safeIsEnabled()) {
             return;
         }
         bindProfiles();
@@ -1258,6 +1325,28 @@ public class MainActivity extends Activity {
     private int dp(int value) {
         return Math.round(TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics()));
+    }
+
+    private int safeGetAdapterState() {
+        if (adapter == null) {
+            return BluetoothAdapter.STATE_OFF;
+        }
+        try {
+            return adapter.getState();
+        } catch (Exception e) {
+            return BluetoothAdapter.STATE_OFF;
+        }
+    }
+
+    private boolean safeIsEnabled() {
+        if (adapter == null) {
+            return false;
+        }
+        try {
+            return adapter.isEnabled();
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private void showToast(String msg) {
